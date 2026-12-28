@@ -222,18 +222,22 @@ class SettingsView(BoxLayout):
             self.storage_path_lbl.text = f"SAF Folder URI active\n{self.manager.settings.saf_tree_uri}"
         else:
             self.storage_path_lbl.text = target
-        _ok, free, _needed = check_free_space(target)
-        if free >= 0:
-            self.storage_free_lbl.text = f"Free disk space available: {format_bytes(free)}"
-        else:
-            self.storage_free_lbl.text = "Free disk space: managed by Android storage provider"
+        self.storage_free_lbl.text = "Checking free disk space..."
+        from core.async_ops import submit_io
+
+        def _on_space(result):
+            _ok, free, _needed = result
+            if free >= 0:
+                self.storage_free_lbl.text = f"Free disk space available: {format_bytes(free)}"
+            else:
+                self.storage_free_lbl.text = "Free disk space: managed by Android storage provider"
+
+        submit_io(lambda: check_free_space(target), on_success=_on_space)
 
     def run_dep_check(self):
-        def _worker():
-            status = check_dependencies()
-            Clock.schedule_once(lambda _dt: self._render_dep_status(status), 0)
+        from core.async_ops import submit_io
 
-        threading.Thread(target=_worker, daemon=True).start()
+        submit_io(check_dependencies, on_success=self._render_dep_status)
 
     def _render_dep_status(self, st: DependencyStatus):
         self.dep_status_box.clear_widgets()
@@ -287,12 +291,13 @@ class SettingsView(BoxLayout):
         self.update_ytdlp_btn.disabled = True
         self.update_ytdlp_btn.text = "Updating..."
         self.dep_banner.show("Running yt-dlp update...", level="info")
+        from core.async_ops import submit_io
 
-        def _worker():
-            ok, msg = update_ytdlp()
-            Clock.schedule_once(lambda _dt: self._on_update_done(ok, msg), 0)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        submit_io(
+            update_ytdlp,
+            on_success=lambda res: self._on_update_done(res[0], res[1]),
+            on_error=lambda exc: self._on_update_done(False, str(exc)),
+        )
 
     def _on_update_done(self, ok: bool, msg: str):
         self._updating = False

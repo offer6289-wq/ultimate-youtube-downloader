@@ -6,7 +6,7 @@ on:
       tag:
         description: "Release tag (e.g. v1.0.0)"
         required: false
-        default: "v1.0.0"
+        default: "v1.0.1"
   push:
     tags:
       - "v*"
@@ -107,32 +107,51 @@ jobs:
           PY
           sed -i '/^\[buildozer\]/i p4a.source_dir = /tmp/p4a_patched\n' buildozer.spec
 
-      - name: Prepare Android resources and fetch arm64-v8a FFmpeg
+      - name: Prepare Android resources and fetch arm64-v8a FFmpeg + QuickJS
         run: |
           set -euo pipefail
           mkdir -p android_res/xml libs/arm64-v8a
           cp android/file_paths.xml android_res/xml/file_paths.xml
 
           echo "Downloading youtubedl-android FFmpeg 0.18.1 AAR (arm64-v8a)..."
-          AAR_URL="https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar"
-          if curl -fL --retry 3 --retry-delay 5 -o /tmp/ffmpeg.aar "$AAR_URL"; then
+          FF_URL="https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar"
+          if curl -fL --retry 3 --retry-delay 5 -o /tmp/ffmpeg.aar "$FF_URL"; then
             unzip -q -o /tmp/ffmpeg.aar "jni/arm64-v8a/*" -d /tmp/ffmpeg_extract
             if [ -d /tmp/ffmpeg_extract/jni/arm64-v8a ]; then
               cp -f /tmp/ffmpeg_extract/jni/arm64-v8a/*.so libs/arm64-v8a/
-              echo "FFmpeg arm64-v8a native libs staged:"
-              ls -lh libs/arm64-v8a/
-              # Enable packaging of bundled libffmpeg.so and runtime libraries
               sed -i 's|^# android.add_libs_arm64_v8a = libs/arm64-v8a/\*.so|android.add_libs_arm64_v8a = libs/arm64-v8a/*.so|' buildozer.spec
               echo "BUNDLED_FFMPEG=true" >> "$GITHUB_ENV"
             else
-              echo "::warning::jni/arm64-v8a not found in AAR; building APK without bundled FFmpeg."
+              echo "::warning::jni/arm64-v8a not found in FFmpeg AAR."
               echo "BUNDLED_FFMPEG=false" >> "$GITHUB_ENV"
             fi
             rm -rf /tmp/ffmpeg.aar /tmp/ffmpeg_extract
           else
-            echo "::warning::Could not download FFmpeg AAR from Maven Central; building APK without bundled FFmpeg."
+            echo "::warning::Could not download FFmpeg AAR from Maven Central."
             echo "BUNDLED_FFMPEG=false" >> "$GITHUB_ENV"
           fi
+
+          echo "Downloading youtubedl-android library 0.18.1 AAR for QuickJS (libqjs.so)..."
+          LIB_URL="https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar"
+          if curl -fL --retry 3 --retry-delay 5 -o /tmp/ydl_lib.aar "$LIB_URL"; then
+            unzip -q -o /tmp/ydl_lib.aar "jni/arm64-v8a/libqjs*" -d /tmp/qjs_extract || true
+            if [ -f /tmp/qjs_extract/jni/arm64-v8a/libqjs.so ]; then
+              cp -f /tmp/qjs_extract/jni/arm64-v8a/libqjs.so libs/arm64-v8a/libqjs.so
+              echo "QuickJS ELF dependencies:"
+              readelf -d libs/arm64-v8a/libqjs.so 2>/dev/null | grep -E "NEEDED|RUNPATH" || true
+              echo "BUNDLED_QJS=true" >> "$GITHUB_ENV"
+            else
+              echo "::warning::libqjs.so not found in library AAR; yt-dlp will use player_client fallback."
+              echo "BUNDLED_QJS=false" >> "$GITHUB_ENV"
+            fi
+            rm -rf /tmp/ydl_lib.aar /tmp/qjs_extract
+          else
+            echo "::warning::Could not download library AAR; yt-dlp will use player_client fallback."
+            echo "BUNDLED_QJS=false" >> "$GITHUB_ENV"
+          fi
+
+          echo "Staged libs/arm64-v8a/:"
+          ls -lh libs/arm64-v8a/
 
       - name: Build Debug APK with Buildozer
         env:
@@ -166,10 +185,8 @@ jobs:
           ls -lh bin/
           APK_FILE=$(ls bin/*.apk | head -n 1)
           echo "APK_FILE=$APK_FILE" >> "$GITHUB_ENV"
-          if [ "${BUNDLED_FFMPEG:-false}" = "true" ]; then
-            echo "Checking APK contents for libffmpeg.so and libc++_shared.so..."
-            unzip -l "$APK_FILE" | grep -E "libffmpeg\.so|libffprobe\.so|libc\+\+_shared\.so" || true
-          fi
+          echo "Checking APK contents for native binaries..."
+          unzip -l "$APK_FILE" | grep -E "libffmpeg\.so|libffmpeg\.zip\.so|libffprobe\.so|libc\+\+_shared\.so|libqjs\.so" || true
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -188,7 +205,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="v1.0.0"
+            TAG="v1.0.1"
           fi
 
           APK_FILE=$(ls bin/*.apk | head -n 1)
@@ -197,9 +214,15 @@ jobs:
           SHA256=$(sha256sum "bin/${APK_NAME}" | awk '{print $1}')
 
           if [ "${BUNDLED_FFMPEG:-false}" = "true" ]; then
-            FFMPEG_NOTE="Includes bundled **FFmpeg (arm64-v8a)** in \`nativeLibraryDir/libffmpeg.so\` for stream merging and MP3/M4A/AAC/WAV/OPUS conversion."
+            FFMPEG_NOTE="Includes bundled **FFmpeg (arm64-v8a)** (\`libffmpeg.so\`, \`libffprobe.so\`, \`libffmpeg.zip.so\`, and \`libc++_shared.so\`), auto-extracted on first launch with Unix symlinks preserved and executed via scoped \`LD_LIBRARY_PATH\`."
           else
-            FFMPEG_NOTE="Built without bundled FFmpeg (download was unavailable during CI). Basic downloads work; install Termux FFmpeg or rebuild with \`libffmpeg.so\` for merging/conversion."
+            FFMPEG_NOTE="Built without bundled FFmpeg (download unavailable during CI)."
+          fi
+
+          if [ "${BUNDLED_QJS:-false}" = "true" ]; then
+            QJS_NOTE="Includes bundled **QuickJS (\`libqjs.so\`)** JS engine for \`yt-dlp\` YouTube signature extraction on Android."
+          else
+            QJS_NOTE="No JS engine bundled; uses \`yt-dlp\` mobile player client fallback."
           fi
 
           cat <<EOF > /tmp/release_notes.md
@@ -207,13 +230,10 @@ jobs:
 
           Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
 
-          ### Features
-          - All available video resolutions (144p -> 4K/8K+) including video-only streams
-          - Dynamic multi-language audio detection & filtering
-          - Lossless FFmpeg stream merging (MP4 / WebM / MKV)
-          - Audio-only extraction: MP3, M4A, AAC, WAV, OPUS
-          - Direct \`/storage/emulated/0/Download/\` integration via Android MediaStore + SAF fallback
-          - Background queue with real-time progress, speed, ETA, Pause/Resume, Cancel, Retry & History
+          ### What's Fixed in ${TAG}
+          - **FFmpeg Execution Fixed:** Automatically extracts all 184 shared libraries & 55 versioned soname symlinks from \`libffmpeg.zip.so\` into app-private storage on first run and passes a scoped \`LD_LIBRARY_PATH\` (\`ffmpeg_libs/usr/lib:nativeLibraryDir\`) to \`libffmpeg.so\` and \`libffprobe.so\` (never colliding with Python/Kivy libs).
+          - **Android JS Runtime:** ${QJS_NOTE}
+          - **Zero-Lag UI Responsiveness:** All network, \`yt-dlp\`, FFmpeg extraction, disk-space, and dependency checks run on a shared background IO pool with safe \`pyjnius\` thread detachment; \`DownloadsView\` now updates progress bars, badges, speed, and ETA **in-place** instead of rebuilding the widget tree on every tick, and throttles progress events to ~4.5 Hz.
 
           ### Build Details
           - Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)

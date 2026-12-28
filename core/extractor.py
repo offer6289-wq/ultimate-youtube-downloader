@@ -20,14 +20,35 @@ from .url_validator import validate_youtube_url
 
 
 def build_js_runtime_opts() -> dict[str, Any]:
-    """Build yt-dlp js_runtimes options automatically if deno/node/bun/qjs exist."""
+    """Build yt-dlp js_runtimes options (desktop deno/node/bun/qjs or Android libqjs.so)."""
+    from .constants import is_android
+
     runtimes: dict[str, dict[str, Optional[str]]] = {}
     for name in ("deno", "node", "bun", "qjs"):
         path = shutil.which(name)
         if path:
-            runtimes[name] = {"path": path}
+            key = "quickjs" if name == "qjs" else name
+            runtimes[key] = {"path": path}
+
+    if is_android() and "quickjs" not in runtimes:
+        try:
+            from .android_bridge import discover_android_qjs
+
+            qjs_path = discover_android_qjs()
+            if qjs_path:
+                runtimes["quickjs"] = {"path": qjs_path}
+        except Exception:
+            pass
+
     if not runtimes:
-        return {}
+        # Safe Android/no-JS fallback: avoid failing on missing external runtime
+        return {
+            "extractor_args": {
+                "youtube": {
+                    "player_client": ["android_vr", "ios", "web"],
+                }
+            }
+        }
     return {
         "js_runtimes": runtimes,
         "remote_components": ["ejs:github"],

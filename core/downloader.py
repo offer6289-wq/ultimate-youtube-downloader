@@ -114,12 +114,15 @@ def _run_ffmpeg(
             "FFmpeg is not installed or could not be found. Merging and audio conversion require FFmpeg."
         )
 
+    from .dependency_manager import get_ffmpeg_subprocess_env
+
     cmd = [ffmpeg_path, "-y", "-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-nostats", *args]
     kwargs: dict = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
         "bufsize": 1,
+        "env": get_ffmpeg_subprocess_env(),
     }
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
@@ -748,3 +751,6 @@ def execute_download_task(
         if not keep_temp:
             _cleanup_dir(task.temp_dir)
             task.temp_dir = ""
+        from .async_ops import detach_android_jni_thread
+
+        detach_android_jni_thread()

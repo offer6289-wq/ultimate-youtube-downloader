@@ -240,3 +240,54 @@ class TestStorageAndUtils:
         assert st.ffmpeg_installed is True
         assert st.ffmpeg_codecs.get("mp3 (libmp3lame)") is True
         assert st.ffmpeg_codecs.get("opus (libopus)") is True
+
+
+class TestAndroidFFmpegAndQuickJS:
+    def test_extract_zip_preserving_symlinks_and_zip_slip_guard(self):
+        import stat
+        import zipfile
+        from core.android_bridge import extract_zip_preserving_symlinks
+
+        with tempfile.TemporaryDirectory() as tmp:
+            zpath = os.path.join(tmp, "libs.zip")
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("usr/lib/libavcodec.so.61.19.101", b"FAKE_SO")
+                sym = zipfile.ZipInfo("usr/lib/libavcodec.so.61")
+                sym.create_system = 3  # Unix
+                sym.external_attr = (stat.S_IFLNK | 0o777) << 16
+                zf.writestr(sym, "libavcodec.so.61.19.101")
+                # Malicious Zip Slip entry must be ignored
+                zf.writestr("../evil.so", b"NOPE")
+
+            dest = os.path.join(tmp, "out")
+            count = extract_zip_preserving_symlinks(zpath, dest)
+            assert count == 2
+            real_so = os.path.join(dest, "usr", "lib", "libavcodec.so.61.19.101")
+            link_so = os.path.join(dest, "usr", "lib", "libavcodec.so.61")
+            assert os.path.isfile(real_so)
+            assert os.path.islink(link_so)
+            assert os.readlink(link_so) == "libavcodec.so.61.19.101"
+            assert not os.path.exists(os.path.join(tmp, "evil.so"))
+
+    def test_build_js_runtime_opts_quickjs_and_fallback(self, monkeypatch):
+        from core import extractor
+
+        monkeypatch.setattr("core.constants.is_android", lambda: True)
+        monkeypatch.setattr("shutil.which", lambda _name: None)
+        monkeypatch.setattr("core.android_bridge.discover_android_qjs", lambda: "/data/app/lib/arm64/libqjs.so")
+        opts = extractor.build_js_runtime_opts()
+        assert opts["js_runtimes"]["quickjs"]["path"] == "/data/app/lib/arm64/libqjs.so"
+        assert "ejs:github" in opts["remote_components"]
+
+        monkeypatch.setattr("core.android_bridge.discover_android_qjs", lambda: None)
+        fb = extractor.build_js_runtime_opts()
+        assert "extractor_args" in fb and "youtube" in fb["extractor_args"]
+
+    def test_submit_io_executes_off_main_thread(self):
+        import threading
+        from core.async_ops import submit_io
+
+        main_tid = threading.get_ident()
+        fut = submit_io(lambda: threading.get_ident())
+        assert fut.result(timeout=5) != main_tid
+

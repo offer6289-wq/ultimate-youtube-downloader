@@ -1,7 +1,16 @@
 """Android platform bridge using pyjnius & android.permissions.
 
+Handles:
+- Extracting bundled Termux/youtubedl-android FFmpeg shared libraries from
+  nativeLibraryDir/libffmpeg.zip.so into app-private storage (preserving all
+  Unix symlinks) and constructing subprocess LD_LIBRARY_PATH safely without
+  mutating the host Python process environment.
+- Discovering nativeLibraryDir/libffmpeg.so, libffprobe.so, and libqjs.so (QuickJS).
+- MediaStore.Downloads (API 29+), legacy Downloads (API <= 28), SAF picker,
+  FileProvider / MediaStore Intent.ACTION_VIEW, and Android clipboard.
+
 All functions fail gracefully outside Android so the same codebase runs on
-both Android (Buildozer / python-for-android / Chaquopy) and Desktop OSes.
+both Android (Buildozer / python-for-android) and Desktop OSes.
 """
 
 from __future__ import annotations
@@ -9,9 +18,15 @@ from __future__ import annotations
 import mimetypes
 import os
 import shutil
+import stat
+import threading
+import zipfile
 from typing import Callable, Optional
 
 from .constants import ANDROID_DOWNLOAD_DIR, get_android_api_level, is_android
+
+_FFMPEG_LOCK = threading.Lock()
+_FFMPEG_READY_CACHE: Optional[tuple[str, str, dict[str, str], str]] = None
 
 
 def _get_activity():
@@ -25,14 +40,18 @@ def get_android_private_dir() -> str:
     """Return the app-private writable directory on Android."""
     if not is_android():
         return ""
+    try:
+        activity = _get_activity()
+        if activity is not None:
+            path = str(activity.getFilesDir().getAbsolutePath())
+            if path:
+                return path
+    except Exception:
+        pass
     env_dir = os.environ.get("ANDROID_PRIVATE") or os.environ.get("ANDROID_ARGUMENT")
     if env_dir and os.path.isdir(env_dir):
         return env_dir
-    try:
-        activity = _get_activity()
-        return str(activity.getFilesDir().getAbsolutePath())
-    except Exception:
-        return ""
+    return ""
 
 
 def get_android_cache_dir() -> str:
@@ -41,59 +60,239 @@ def get_android_cache_dir() -> str:
         return ""
     try:
         activity = _get_activity()
-        return str(activity.getCacheDir().getAbsolutePath())
+        if activity is not None:
+            return str(activity.getCacheDir().getAbsolutePath())
     except Exception:
-        priv = get_android_private_dir()
-        return os.path.join(priv, "cache") if priv else ""
+        pass
+    priv = get_android_private_dir()
+    return os.path.join(priv, "cache") if priv else ""
 
 
 def get_android_native_lib_dir() -> str:
-    """Return nativeLibraryDir (the W^X-compliant location for libffmpeg.so on API 29+)."""
+    """Return nativeLibraryDir (the W^X-compliant location for .so executables on API 29+)."""
     if not is_android():
         return ""
     try:
         activity = _get_activity()
-        return str(activity.getApplicationInfo().nativeLibraryDir)
+        if activity is not None:
+            return str(activity.getApplicationInfo().nativeLibraryDir)
     except Exception:
-        return ""
+        pass
+    try:
+        from jnius import autoclass  # type: ignore
+
+        PythonService = autoclass("org.kivy.android.PythonService")
+        if PythonService.mService is not None:
+            return str(PythonService.mService.getApplicationInfo().nativeLibraryDir)
+    except Exception:
+        pass
+    return ""
+
+
+def extract_zip_preserving_symlinks(zip_path: str, dest_dir: str) -> int:
+    """Extract a zip archive while recreating Unix symlinks and file modes safely.
+
+    Required for youtubedl-android's libffmpeg.zip.so, which contains 55+ versioned
+    soname symlinks (e.g., libavformat.so -> libavformat.so.61.7.100) that Python's
+    standard zipfile.extractall() would otherwise write as plain text files.
+
+    Returns the number of extracted files/symlinks.
+    """
+    os.makedirs(dest_dir, exist_ok=True)
+    real_dest = os.path.realpath(dest_dir)
+    count = 0
+    symlinks: list[tuple[str, str]] = []
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if not name or name.startswith("/") or ".." in name.replace("\\", "/").split("/"):
+                continue
+
+            target_path = os.path.join(real_dest, name)
+            # Ensure resolved parent stays inside dest_dir (Zip Slip protection)
+            norm_target = os.path.normpath(target_path)
+            if not (norm_target == real_dest or norm_target.startswith(real_dest + os.sep)):
+                continue
+
+            if info.is_dir():
+                os.makedirs(norm_target, exist_ok=True)
+                continue
+
+            os.makedirs(os.path.dirname(norm_target), exist_ok=True)
+            unix_mode = info.external_attr >> 16
+
+            if stat.S_ISLNK(unix_mode):
+                link_target = zf.read(info).decode("utf-8", errors="ignore").strip()
+                symlinks.append((norm_target, link_target))
+                continue
+
+            if os.path.lexists(norm_target):
+                os.unlink(norm_target)
+
+            with zf.open(info, "r") as src, open(norm_target, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=64 * 1024)
+
+            if unix_mode:
+                try:
+                    os.chmod(norm_target, unix_mode & 0o777)
+                except OSError:
+                    pass
+            count += 1
+
+        # Create symlinks after regular files are in place
+        for link_path, link_target in symlinks:
+            if not link_target or link_target.startswith("/"):
+                continue
+            if os.path.lexists(link_path):
+                os.unlink(link_path)
+            try:
+                os.symlink(link_target, link_path)
+                count += 1
+            except OSError:
+                # Fallback if filesystem forbids symlinks: copy relative target if present
+                rel_src = os.path.normpath(os.path.join(os.path.dirname(link_path), link_target))
+                if os.path.isfile(rel_src) and rel_src.startswith(real_dest + os.sep):
+                    shutil.copy2(rel_src, link_path)
+                    count += 1
+
+    return count
+
+
+def _build_ld_env(lib_dirs: list[str]) -> dict[str, str]:
+    """Return a clean copy of os.environ with lib_dirs prepended to LD_LIBRARY_PATH.
+
+    IMPORTANT: Never mutate global os.environ LD_LIBRARY_PATH inside the Python
+    process, because FFmpeg's usr/lib contains libffi.so/libz.so/libssl.so which
+    can collide with Python/Kivy's own native libs.
+    """
+    env = os.environ.copy()
+    clean_dirs = [d for d in lib_dirs if d and os.path.isdir(d)]
+    existing = env.get("LD_LIBRARY_PATH", "")
+    if existing:
+        clean_dirs.extend(p for p in existing.split(":") if p and p not in clean_dirs)
+    if clean_dirs:
+        env["LD_LIBRARY_PATH"] = ":".join(clean_dirs)
+    return env
+
+
+def ensure_android_ffmpeg_ready(force: bool = False) -> tuple[str, str, dict[str, str], str]:
+    """Extract bundled FFmpeg shared libraries (if needed) and return execution metadata.
+
+    Returns (ffmpeg_path, ffprobe_path, subprocess_env, diagnostic_note).
+    """
+    global _FFMPEG_READY_CACHE
+    if not is_android():
+        return "", "", os.environ.copy(), ""
+
+    with _FFMPEG_LOCK:
+        if _FFMPEG_READY_CACHE is not None and not force:
+            return _FFMPEG_READY_CACHE
+
+        lib_dir = get_android_native_lib_dir()
+        priv_dir = get_android_private_dir()
+        ffmpeg_path = ""
+        ffprobe_path = ""
+        extra_lib_dirs: list[str] = []
+        note = ""
+
+        # 1. Locate libffmpeg.so / libffprobe.so inside nativeLibraryDir
+        if lib_dir:
+            for cand in ("libffmpeg.so", "ffmpeg"):
+                p = os.path.join(lib_dir, cand)
+                if os.path.isfile(p):
+                    ffmpeg_path = p
+                    break
+            for cand in ("libffprobe.so", "ffprobe"):
+                p = os.path.join(lib_dir, cand)
+                if os.path.isfile(p):
+                    ffprobe_path = p
+                    break
+
+            # 2. Extract libffmpeg.zip.so (contains libavcodec.so.61, libavformat.so.61, etc. + symlinks)
+            zip_so = os.path.join(lib_dir, "libffmpeg.zip.so")
+            if os.path.isfile(zip_so) and priv_dir:
+                extract_root = os.path.join(priv_dir, "ffmpeg_libs")
+                usr_lib = os.path.join(extract_root, "usr", "lib")
+                st = os.stat(zip_so)
+                marker = os.path.join(extract_root, f".extracted_{st.st_size}_{int(st.st_mtime)}")
+
+                if force or not (os.path.isfile(marker) and os.path.isdir(usr_lib)):
+                    try:
+                        if os.path.isdir(extract_root):
+                            shutil.rmtree(extract_root, ignore_errors=True)
+                        n_items = extract_zip_preserving_symlinks(zip_so, extract_root)
+                        with open(marker, "w", encoding="utf-8") as mf:
+                            mf.write(str(n_items))
+                        note = f"Extracted {n_items} FFmpeg runtime libs/symlinks from libffmpeg.zip.so."
+                    except Exception as exc:
+                        note = f"Failed to extract libffmpeg.zip.so: {exc}"
+                else:
+                    note = "Using cached extracted FFmpeg runtime libraries."
+
+                if os.path.isdir(usr_lib):
+                    extra_lib_dirs.append(usr_lib)
+            elif ffmpeg_path and not os.path.isfile(zip_so):
+                note = f"Using FFmpeg at {ffmpeg_path} (no libffmpeg.zip.so archive found)."
+
+            extra_lib_dirs.append(lib_dir)
+
+        # 3. Fallback to Termux FFmpeg if bundled libffmpeg.so is absent
+        if not ffmpeg_path:
+            termux_ff = "/data/data/com.termux/files/usr/bin/ffmpeg"
+            if os.path.isfile(termux_ff) and os.access(termux_ff, os.X_OK):
+                ffmpeg_path = termux_ff
+                extra_lib_dirs.append("/data/data/com.termux/files/usr/lib")
+                note = "Using Termux FFmpeg installation."
+                termux_fp = "/data/data/com.termux/files/usr/bin/ffprobe"
+                if os.path.isfile(termux_fp) and os.access(termux_fp, os.X_OK):
+                    ffprobe_path = termux_fp
+            elif not note:
+                note = f"libffmpeg.so not found in nativeLibraryDir ({lib_dir or 'unavailable'})."
+
+        env = _build_ld_env(extra_lib_dirs)
+        _FFMPEG_READY_CACHE = (ffmpeg_path, ffprobe_path, env, note)
+        return _FFMPEG_READY_CACHE
+
+
+def get_android_ffmpeg_env() -> dict[str, str]:
+    """Return subprocess environment with LD_LIBRARY_PATH configured for Android FFmpeg."""
+    if not is_android():
+        return os.environ.copy()
+    _ff, _fp, env, _note = ensure_android_ffmpeg_ready()
+    return env
 
 
 def discover_android_ffmpeg() -> Optional[str]:
     """Locate a runnable FFmpeg binary on Android respecting W^X SELinux rules."""
     if not is_android():
         return None
-
-    candidates: list[str] = []
-    lib_dir = get_android_native_lib_dir()
-    if lib_dir:
-        # Recommended: package FFmpeg binary as libffmpeg.so inside jniLibs/<abi>/
-        # with android:extractNativeLibs="true". Android extracts it with +x here.
-        candidates.append(os.path.join(lib_dir, "libffmpeg.so"))
-        candidates.append(os.path.join(lib_dir, "ffmpeg"))
-
-    # Optional Termux or system locations (may be blocked by SELinux on some devices)
-    candidates.extend([
-        "/data/data/com.termux/files/usr/bin/ffmpeg",
-        "/system/bin/ffmpeg",
-    ])
-
-    for path in candidates:
-        if path and os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    return None
+    ffmpeg_path, _fp, _env, _note = ensure_android_ffmpeg_ready()
+    return ffmpeg_path or None
 
 
 def discover_android_ffprobe() -> Optional[str]:
     if not is_android():
         return None
+    _ff, ffprobe_path, _env, _note = ensure_android_ffmpeg_ready()
+    return ffprobe_path or None
+
+
+def discover_android_qjs() -> Optional[str]:
+    """Locate QuickJS (libqjs.so / qjs) bundled in nativeLibraryDir or Termux."""
+    if not is_android():
+        return None
     lib_dir = get_android_native_lib_dir()
-    candidates = []
+    candidates: list[str] = []
     if lib_dir:
-        candidates.append(os.path.join(lib_dir, "libffprobe.so"))
-        candidates.append(os.path.join(lib_dir, "ffprobe"))
-    candidates.append("/data/data/com.termux/files/usr/bin/ffprobe")
+        candidates.append(os.path.join(lib_dir, "libqjs.so"))
+        candidates.append(os.path.join(lib_dir, "qjs"))
+    candidates.extend([
+        "/data/data/com.termux/files/usr/bin/qjs",
+        "/system/bin/qjs",
+    ])
     for path in candidates:
-        if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        if path and os.path.isfile(path):
             return path
     return None
 
@@ -141,8 +340,6 @@ def has_storage_permission() -> bool:
     if not is_android():
         return True
     api = get_android_api_level()
-    # On Android 10+ (API 29+), writing new files to MediaStore.Downloads works without
-    # runtime storage permissions!
     if api >= 29:
         return True
     try:
@@ -190,7 +387,6 @@ def save_file_to_mediastore_downloads(
 
     api = get_android_api_level()
     if api < 29:
-        # Android 9 and below: direct file copy to /storage/emulated/0/Download
         target_dir = os.path.join(ANDROID_DOWNLOAD_DIR, subdir) if subdir else ANDROID_DOWNLOAD_DIR
         os.makedirs(target_dir, exist_ok=True)
         dest = os.path.join(target_dir, display_name)
@@ -335,7 +531,7 @@ def launch_saf_folder_picker(on_selected: Callable[[str], None]) -> bool:
                 android_activity.unbind(on_activity_result=_on_result)
             except Exception:
                 pass
-            if result_code == -1 and data is not None:  # Activity.RESULT_OK == -1
+            if result_code == -1 and data is not None:
                 uri = data.getData()
                 if uri is not None:
                     flags = data.getFlags() & (

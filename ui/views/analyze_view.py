@@ -193,16 +193,13 @@ class AnalyzeView(BoxLayout):
         self.banner.show("Extracting video metadata, resolutions, and audio tracks via yt-dlp...", level="info")
 
         cookies = self.manager.settings.use_cookies_file
+        from core.async_ops import submit_io
 
-        def _worker():
-            try:
-                info = analyze_url(url, cookies_file=cookies)
-                Clock.schedule_once(lambda _dt: self._on_analyze_success(info), 0)
-            except Exception as exc:
-                err = classify_error(exc)
-                Clock.schedule_once(lambda _dt: self._on_analyze_error(err.user_message), 0)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        submit_io(
+            lambda: analyze_url(url, cookies_file=cookies),
+            on_success=self._on_analyze_success,
+            on_error=lambda exc: self._on_analyze_error(classify_error(exc).user_message),
+        )
 
     def _on_analyze_error(self, message: str):
         self._analyzing = False

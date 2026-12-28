@@ -36,7 +36,9 @@ class UltimateDownloaderApp(App):
 
     def build(self):
         Window.clearcolor = Palette.BG
-        if not is_android():
+        if is_android():
+            Window.softinput_mode = "below_target"
+        else:
             Window.size = (1040, 740)
             Window.minimum_width = 360
             Window.minimum_height = 520
@@ -221,7 +223,27 @@ class UltimateDownloaderApp(App):
         Window.bind(size=self._on_window_resize)
         self._apply_responsive_layout(Window.width)
         self.manager.add_listener(lambda: Clock.schedule_once(lambda _dt: self._update_nav_badges(), 0))
+        Clock.schedule_once(lambda _dt: self._prewarm_background(), 0.25)
         return self.root_float
+
+    def _prewarm_background(self):
+        """Extract bundled FFmpeg libs and warm up yt-dlp import strictly off the UI thread."""
+        from core.async_ops import submit_io
+
+        def _warm():
+            if is_android():
+                try:
+                    from core.android_bridge import ensure_android_ffmpeg_ready
+
+                    ensure_android_ffmpeg_ready()
+                except Exception:
+                    pass
+            try:
+                import yt_dlp  # noqa: F401
+            except Exception:
+                pass
+
+        submit_io(_warm)
 
     def _sync_bg(self, inst, _val):
         self._bg_rect.pos = inst.pos
@@ -284,9 +306,8 @@ class UltimateDownloaderApp(App):
             for btn in buttons:
                 btn.active = key == tab_name
                 btn.active_bg_color = list(Palette.PRIMARY if key == "analyze" else Palette.SECONDARY)
-        if tab_name == "downloads":
-            self.downloads_view.refresh()
-        elif tab_name == "settings":
+        self.downloads_view.set_visible(tab_name == "downloads")
+        if tab_name == "settings":
             self.settings_view._refresh_storage_labels()
             self.sidebar_path_lbl.text = resolve_download_dir(self.manager.settings.download_dir)
 
@@ -306,4 +327,7 @@ class UltimateDownloaderApp(App):
         Clock.schedule_once(lambda _dt: self.toast.show_message(message, level=level), 0)
 
     def on_stop(self):
+        from core.async_ops import shutdown_io
+
         self.manager.shutdown()
+        shutdown_io()

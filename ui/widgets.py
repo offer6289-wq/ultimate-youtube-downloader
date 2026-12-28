@@ -218,18 +218,29 @@ class Badge(BoxLayout):
         kwargs.setdefault("height", dp(22))
         kwargs.setdefault("padding", [dp(8), dp(2), dp(8), dp(2)])
         super().__init__(**kwargs)
-        apply_card_bg(self, bg_color=bg_color, border_color=None, radius=dp(6), border_width=0)
-        lbl = Label(
+        self._c_bg, _r, _cb, _b = apply_card_bg(
+            self, bg_color=bg_color, border_color=None, radius=dp(6), border_width=0
+        )
+        self._lbl = Label(
             text=text,
             color=text_color,
             font_size=sp(10.5),
             bold=True,
             size_hint=(None, 1),
         )
-        lbl.bind(texture_size=lambda w, s: setattr(w, "width", s[0] + dp(2)))
-        self.add_widget(lbl)
-        lbl.bind(texture_size=lambda _w, s: setattr(self, "width", s[0] + dp(18)))
+        self._lbl.bind(texture_size=self._sync_width)
+        self.add_widget(self._lbl)
         self.width = dp(52)
+
+    def _sync_width(self, _w, s):
+        self._lbl.width = s[0] + dp(2)
+        self.width = s[0] + dp(18)
+
+    def set_badge(self, text: str, bg_color, text_color):
+        if self._lbl.text != text:
+            self._lbl.text = text
+        self._c_bg.rgba = bg_color
+        self._lbl.color = text_color
 
 
 class SleekProgressBar(Widget):

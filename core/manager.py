@@ -35,6 +35,7 @@ class DownloadManager:
 
         self.settings: AppSettings = self._load_settings()
         self.history: list[HistoryEntry] = self._load_history()
+        self.history_rev: int = 0
         self.tasks: dict[str, DownloadTask] = {}
         self.task_order: list[str] = []
 
@@ -60,7 +61,7 @@ class DownloadManager:
 
     def _notify(self, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and (now - self._last_notify) < 0.08:
+        if not force and (now - self._last_notify) < 0.22:
             return
         self._last_notify = now
         with self._lock:
@@ -147,17 +148,20 @@ class DownloadManager:
         with self._lock:
             self.history = [h for h in self.history if h.task_id != task.task_id]
             self.history.insert(0, entry)
+            self.history_rev += 1
             self._save_history()
 
     def remove_history_entry(self, task_id: str) -> None:
         with self._lock:
             self.history = [h for h in self.history if h.task_id != task_id]
+            self.history_rev += 1
             self._save_history()
         self._notify(force=True)
 
     def clear_history(self) -> None:
         with self._lock:
             self.history = []
+            self.history_rev += 1
             self._save_history()
         self._notify(force=True)
 

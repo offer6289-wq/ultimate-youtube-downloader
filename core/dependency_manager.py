@@ -13,6 +13,15 @@ from .constants import get_android_api_level, is_android
 from .models import DependencyStatus
 
 
+def get_ffmpeg_subprocess_env() -> dict[str, str]:
+    """Return subprocess environment configured for executing FFmpeg (sets LD_LIBRARY_PATH on Android)."""
+    if is_android():
+        from .android_bridge import get_android_ffmpeg_env
+
+        return get_android_ffmpeg_env()
+    return os.environ.copy()
+
+
 def find_ffmpeg() -> str:
     """Locate FFmpeg binary on Android or Desktop platforms."""
     if is_android():
@@ -30,7 +39,6 @@ def find_ffmpeg() -> str:
     if which_path:
         return which_path
 
-    # Common fallback paths on Linux/macOS/Windows/Termux
     fallbacks = [
         "/usr/bin/ffmpeg",
         "/usr/local/bin/ffmpeg",
@@ -64,19 +72,27 @@ def find_ffprobe() -> str:
 
 
 def find_js_runtime() -> str:
-    """Detect available JS runtime (used by yt-dlp for YouTube n-sig/EJS challenges)."""
+    """Detect available JS runtime (deno/node/bun/qjs or Android bundled libqjs.so)."""
     for name in ("deno", "node", "bun", "qjs"):
         path = shutil.which(name)
         if path:
             return f"{name} ({path})"
+    if is_android():
+        from .android_bridge import discover_android_qjs
+
+        qjs_path = discover_android_qjs()
+        if qjs_path:
+            return f"quickjs ({qjs_path})"
     return ""
 
 
-def _run_quick(cmd: list[str], timeout: float = 5.0) -> tuple[int, str]:
+def _run_quick(cmd: list[str], timeout: float = 5.0, env: Optional[dict[str, str]] = None) -> tuple[int, str]:
     try:
-        kwargs = {}
+        kwargs: dict = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # type: ignore[attr-defined]
+        if env is not None:
+            kwargs["env"] = env
         proc = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
@@ -91,7 +107,7 @@ def _run_quick(cmd: list[str], timeout: float = 5.0) -> tuple[int, str]:
         return -1, str(exc)
 
 
-def check_ffmpeg_codecs(ffmpeg_path: str) -> dict[str, bool]:
+def check_ffmpeg_codecs(ffmpeg_path: str, env: Optional[dict[str, str]] = None) -> dict[str, bool]:
     """Inspect whether FFmpeg supports key encoders needed for audio conversion."""
     needed = {
         "mp3 (libmp3lame)": "libmp3lame",
@@ -103,7 +119,7 @@ def check_ffmpeg_codecs(ffmpeg_path: str) -> dict[str, bool]:
     if not ffmpeg_path:
         return {label: False for label in needed}
 
-    rc, out = _run_quick([ffmpeg_path, "-hide_banner", "-encoders"], timeout=6.0)
+    rc, out = _run_quick([ffmpeg_path, "-hide_banner", "-encoders"], timeout=8.0, env=env)
     if rc != 0:
         return {label: (enc is None) for label, enc in needed.items()}
 
@@ -117,7 +133,7 @@ def check_ffmpeg_codecs(ffmpeg_path: str) -> dict[str, bool]:
 
 
 def check_dependencies() -> DependencyStatus:
-    """Perform a live check of Python, yt-dlp, FFmpeg, FFprobe, codecs, and platform."""
+    """Perform a live check of Python, yt-dlp, FFmpeg, FFprobe, codecs, and JS runtime."""
     py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 
     ytdlp_ok = False
@@ -131,34 +147,45 @@ def check_dependencies() -> DependencyStatus:
         ytdlp_ok = False
         ytdlp_ver = "Not installed"
 
-    ffmpeg_path = find_ffmpeg()
+    on_android = is_android()
+    api_level = get_android_api_level()
+    notes: list[str] = []
+
+    ffmpeg_env: Optional[dict[str, str]] = None
+    if on_android:
+        from .android_bridge import ensure_android_ffmpeg_ready
+
+        ffmpeg_path, ffprobe_path, ffmpeg_env, ff_note = ensure_android_ffmpeg_ready()
+        if ff_note:
+            notes.append(ff_note)
+    else:
+        ffmpeg_path = find_ffmpeg()
+        ffprobe_path = find_ffprobe()
+        ffmpeg_env = os.environ.copy()
+
     ffmpeg_ok = bool(ffmpeg_path)
     ffmpeg_ver = "Not found"
     if ffmpeg_ok:
-        rc, out = _run_quick([ffmpeg_path, "-version"], timeout=5.0)
+        rc, out = _run_quick([ffmpeg_path, "-version"], timeout=8.0, env=ffmpeg_env)
         if rc == 0 and out:
             ffmpeg_ver = out.splitlines()[0].strip()
         else:
             ffmpeg_ok = False
-            ffmpeg_ver = f"Found at {ffmpeg_path}, but failed to execute"
+            detail = " ".join(out.strip().splitlines())[:160]
+            ffmpeg_ver = f"Failed ({rc}): {detail}" if detail else f"Found at {ffmpeg_path}, failed to execute ({rc})"
 
-    ffprobe_path = find_ffprobe()
     ffprobe_ok = bool(ffprobe_path)
-
-    codecs = check_ffmpeg_codecs(ffmpeg_path) if ffmpeg_ok else {}
+    codecs = check_ffmpeg_codecs(ffmpeg_path, env=ffmpeg_env) if ffmpeg_ok else {}
     js_rt = find_js_runtime()
-    on_android = is_android()
-    api_level = get_android_api_level()
 
-    notes: list[str] = []
     if on_android:
         notes.append(f"Android runtime detected (API {api_level}).")
         if api_level >= 29:
             notes.append(
-                "Android 10+ uses MediaStore.Downloads to save directly to /storage/emulated/0/Download/ without broad file permissions."
+                "Android 10+ uses MediaStore.Downloads to save directly to /storage/emulated/0/Download/."
             )
             notes.append(
-                "On Android 10+, FFmpeg must live in nativeLibraryDir (libffmpeg.so) due to W^X SELinux rules."
+                "FFmpeg runs from nativeLibraryDir/libffmpeg.so with extracted runtime libs via LD_LIBRARY_PATH."
             )
     else:
         notes.append(f"Desktop runtime ({sys.platform}).")
@@ -168,7 +195,7 @@ def check_dependencies() -> DependencyStatus:
     if not ffmpeg_ok:
         if on_android:
             notes.append(
-                "FFmpeg missing: bundle libffmpeg.so in jniLibs/arm64-v8a/ when building APK (see android/ANDROID_SETUP.md)."
+                "FFmpeg unavailable: verify libffmpeg.so, libffmpeg.zip.so, and libc++_shared.so are bundled in lib/arm64-v8a/."
             )
         else:
             notes.append(
@@ -176,7 +203,7 @@ def check_dependencies() -> DependencyStatus:
             )
     if not js_rt:
         notes.append(
-            "No JS runtime (deno/node/bun) found. Some YouTube videos may require one for full format access."
+            "No JS runtime (QuickJS/Node/Deno) detected. YouTube client fallback mode will be used; some high-res formats may require QuickJS."
         )
 
     return DependencyStatus(
@@ -202,7 +229,7 @@ def update_ytdlp(progress_cb: Optional[Callable[[str], None]] = None) -> tuple[b
         return (
             False,
             "On Android APKs, pip cannot overwrite bundled read-only libraries directly. "
-            "Update yt-dlp in requirements/buildozer.spec or use a Chaquopy/user-site wheel updater.",
+            "Install an updated APK release to get the latest yt-dlp extractors.",
         )
 
     if progress_cb:
@@ -213,7 +240,6 @@ def update_ytdlp(progress_cb: Optional[Callable[[str], None]] = None) -> tuple[b
     if rc != 0:
         return False, f"Failed to update yt-dlp:\n{out[-400:]}"
 
-    # Refresh module version in-process (note: full reload of all submodules requires restart)
     try:
         import importlib
         import yt_dlp.version
