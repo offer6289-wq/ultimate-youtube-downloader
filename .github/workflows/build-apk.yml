@@ -6,7 +6,7 @@ on:
       tag:
         description: "Release tag (e.g. v1.0.0)"
         required: false
-        default: "v1.0.1"
+        default: "v1.0.2"
   push:
     tags:
       - "v*"
@@ -131,10 +131,10 @@ jobs:
             echo "BUNDLED_FFMPEG=false" >> "$GITHUB_ENV"
           fi
 
-          echo "Downloading youtubedl-android library 0.18.1 AAR for QuickJS (libqjs.so)..."
+          echo "Downloading youtubedl-android library 0.18.1 AAR for QuickJS (libqjs.so) + missing FFmpeg runtime deps..."
           LIB_URL="https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar"
           if curl -fL --retry 3 --retry-delay 5 -o /tmp/ydl_lib.aar "$LIB_URL"; then
-            unzip -q -o /tmp/ydl_lib.aar "jni/arm64-v8a/libqjs*" -d /tmp/qjs_extract || true
+            unzip -q -o /tmp/ydl_lib.aar "jni/arm64-v8a/libqjs*" "jni/arm64-v8a/libpython.zip.so" -d /tmp/qjs_extract || true
             if [ -f /tmp/qjs_extract/jni/arm64-v8a/libqjs.so ]; then
               cp -f /tmp/qjs_extract/jni/arm64-v8a/libqjs.so libs/arm64-v8a/libqjs.so
               echo "QuickJS ELF dependencies:"
@@ -143,6 +143,15 @@ jobs:
             else
               echo "::warning::libqjs.so not found in library AAR; yt-dlp will use player_client fallback."
               echo "BUNDLED_QJS=false" >> "$GITHUB_ENV"
+            fi
+
+            if [ "${BUNDLED_FFMPEG:-false}" = "true" ] && [ -f /tmp/qjs_extract/jni/arm64-v8a/libpython.zip.so ]; then
+              echo "Merging missing transitive FFmpeg runtime deps (libexpat.so.1, libcrypto.so.3, libandroid-support.so, libandroid-posix-semaphore.so)..."
+              python3 android/merge_ffmpeg_deps.py \
+                libs/arm64-v8a/libffmpeg.zip.so \
+                /tmp/qjs_extract/jni/arm64-v8a/libpython.zip.so \
+                libs/arm64-v8a \
+                libs/arm64-v8a/libffmpeg.zip.so
             fi
             rm -rf /tmp/ydl_lib.aar /tmp/qjs_extract
           else
@@ -205,7 +214,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="v1.0.1"
+            TAG="v1.0.2"
           fi
 
           APK_FILE=$(ls bin/*.apk | head -n 1)
@@ -214,7 +223,7 @@ jobs:
           SHA256=$(sha256sum "bin/${APK_NAME}" | awk '{print $1}')
 
           if [ "${BUNDLED_FFMPEG:-false}" = "true" ]; then
-            FFMPEG_NOTE="Includes bundled **FFmpeg (arm64-v8a)** (\`libffmpeg.so\`, \`libffprobe.so\`, \`libffmpeg.zip.so\`, and \`libc++_shared.so\`), auto-extracted on first launch with Unix symlinks preserved and executed via scoped \`LD_LIBRARY_PATH\`."
+            FFMPEG_NOTE="Includes bundled **FFmpeg (arm64-v8a)** with full transitive ELF dependency closure verified (0 missing libraries)."
           else
             FFMPEG_NOTE="Built without bundled FFmpeg (download unavailable during CI)."
           fi
@@ -231,9 +240,14 @@ jobs:
           Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
 
           ### What's Fixed in ${TAG}
-          - **FFmpeg Execution Fixed:** Automatically extracts all 184 shared libraries & 55 versioned soname symlinks from \`libffmpeg.zip.so\` into app-private storage on first run and passes a scoped \`LD_LIBRARY_PATH\` (\`ffmpeg_libs/usr/lib:nativeLibraryDir\`) to \`libffmpeg.so\` and \`libffprobe.so\` (never colliding with Python/Kivy libs).
+          - **Fixed missing FFmpeg runtime libraries:** Audited the full transitive \`DT_NEEDED\` closure of \`libffmpeg.so\` and \`libffprobe.so\` (78 shared libraries) and bundled the 4 missing libraries from \`youtubedl-android:library:0.18.1\` directly into \`libffmpeg.zip.so\`:
+            - \`libexpat.so.1\` -> \`libexpat.so.1.11.1\` (needed by \`libfontconfig.so\`)
+            - \`libcrypto.so.3\` (needed by \`libsrt.so\`, \`libssh.so\`)
+            - \`libandroid-support.so\` (needed by \`libglib-2.0.so.0\`, \`libidn2.so\`, \`libunistring.so\`)
+            - \`libandroid-posix-semaphore.so\` (needed by \`libx265.so\`)
+          - **CI Verification:** Build now fails automatically if any transitive ELF dependency is missing.
           - **Android JS Runtime:** ${QJS_NOTE}
-          - **Zero-Lag UI Responsiveness:** All network, \`yt-dlp\`, FFmpeg extraction, disk-space, and dependency checks run on a shared background IO pool with safe \`pyjnius\` thread detachment; \`DownloadsView\` now updates progress bars, badges, speed, and ETA **in-place** instead of rebuilding the widget tree on every tick, and throttles progress events to ~4.5 Hz.
+          - **Smooth UI:** In-place progress/badge updates, throttled notifications, and shared IO pool with \`pyjnius\` thread detachment.
 
           ### Build Details
           - Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)

@@ -7,7 +7,7 @@ import sys
 
 APP_NAME = "Ultimate YouTube Downloader"
 APP_SLUG = "ultimate_youtube_downloader"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 
 ANDROID_DOWNLOAD_DIR = "/storage/emulated/0/Download"
 
