@@ -139,14 +139,22 @@ jobs:
           BUILDOZER_WARN_ON_ROOT: "0"
         run: |
           set -euo pipefail
-          yes | buildozer -v android debug
+          run_buildozer() {
+            set +e +o pipefail
+            yes 2>/dev/null | buildozer -v android debug
+            local rc=${PIPESTATUS[1]}
+            set -e -o pipefail
+            return "$rc"
+          }
+
+          run_buildozer
 
           if [ "${BUNDLED_FFMPEG:-false}" = "true" ] && [ ! -f libs/arm64-v8a/libc++_shared.so ]; then
             CXX_SO=$(find "$HOME/.buildozer" -path "*/aarch64-linux-android/libc++_shared.so" 2>/dev/null | head -n 1 || true)
             if [ -n "$CXX_SO" ]; then
               echo "Bundling missing libc++_shared.so from Android NDK: $CXX_SO"
               cp "$CXX_SO" libs/arm64-v8a/libc++_shared.so
-              yes | buildozer -v android debug
+              run_buildozer
             else
               echo "::warning::libc++_shared.so not found in Android NDK cache."
             fi
