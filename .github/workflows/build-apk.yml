@@ -233,7 +233,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="v1.0.3"
+            TAG="v1.0.4"
           fi
 
           APK_FILE=$(ls bin/*.apk | head -n 1)
@@ -259,10 +259,10 @@ jobs:
           Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
 
           ### What's Fixed in ${TAG}
-          - **Fixed blocked touches on Paste URL, Clear, and Analyze buttons:** \`StatusBanner\`'s hidden \`AutoLabel\` child kept its default 100px height while \`StatusBanner\` was collapsed above the button row, swallowing all clicks on both mobile and desktop. \`StatusBanner\` now collapses its label height/padding to \`0\` when hidden and returns \`False\` on \`on_touch_down/move/up\`.
-          - **Toast touch pass-through:** \`ToastBar\` no longer intercepts touches over bottom navigation or action buttons.
-          - **Clean mode panel & results stacking:** \`AnalyzeView\` now mounts only the active video/audio panel via \`mode_slot\` (preventing hidden disabled panels from overlapping visible buttons) and keeps \`results_box\` collapsed until analysis completes.
-          - **FFmpeg & JS Runtime (carried over from v1.0.2):** Bundled **FFmpeg (arm64-v8a)** with full 78/78 ELF transitive closure verified (\`libexpat.so.1\`, \`libcrypto.so.3\`, \`libandroid-support.so\`, \`libandroid-posix-semaphore.so\`, \`libc++_shared.so\`) and **QuickJS (\`libqjs.so\`)**.
+          - **Fixed Android \`'str' object has no attribute 'write'\` crash on error paths (including members-only videos):** Added \`ensure_std_streams()\` at startup and before \`yt-dlp\` calls, plus an in-memory \`YtdlpLogger\` so \`yt-dlp\` never writes to broken Android/Kivy \`sys.stdout\`/\`sys.stderr\` objects.
+          - **Improved members-only video error guidance:** Expanded detection for members-only messages and explained how to import \`cookies.txt\` from an authorized account.
+          - **Netscape \`cookies.txt\` import (Android SAF & Desktop):** Added \`core/cookies.py\` validation (with exact \`#httponly_\` prefix stripping and 5 MB Android picker cap), \`launch_cookies_file_picker()\`, and **Import Cookies File** / **Clear Cookies** controls in **Settings**.
+          - **Carried over from v1.0.3 & v1.0.2:** Fixed blocked touches on **Paste URL**, **Clear**, and **Analyze** buttons, plus bundled **FFmpeg (arm64-v8a)** (78/78 ELF closure verified) and **QuickJS (\`libqjs.so\`)**.
 
           ### Build Details
           - Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)

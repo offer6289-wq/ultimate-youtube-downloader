@@ -189,9 +189,29 @@ class SettingsView(BoxLayout):
             color=Palette.TEXT_SECONDARY,
         )
         pref_card.add_widget(self.cookies_lbl)
-        cookies_btn = OutlineButton(text="Set Cookies File Path (for Age/Private Videos)", height=dp(36), font_size=sp(12))
+        pref_card.add_widget(
+            AutoLabel(
+                text=(
+                    "Members-only, private, and age-restricted videos need cookies from an "
+                    "account allowed to watch them. In a browser logged in to that account, "
+                    "export cookies.txt (Netscape format, e.g. 'Get cookies.txt LOCALLY' "
+                    "extension on youtube.com), save it on this phone, then tap Import."
+                ),
+                font_size=sp(11),
+                color=Palette.TEXT_MUTED,
+            )
+        )
+        import_cookies_btn = PrimaryButton(
+            text="Import Cookies File (Members-Only Videos)", height=dp(40), font_size=sp(12.5)
+        )
+        import_cookies_btn.bind(on_release=lambda _b: self._import_cookies())
+        pref_card.add_widget(import_cookies_btn)
+        cookies_btn = OutlineButton(text="Set Cookies File Path Manually", height=dp(36), font_size=sp(12))
         cookies_btn.bind(on_release=lambda _b: self._edit_cookies_path())
         pref_card.add_widget(cookies_btn)
+        clear_cookies_btn = OutlineButton(text="Clear Cookies", height=dp(34), font_size=sp(11.5))
+        clear_cookies_btn.bind(on_release=lambda _b: self._clear_cookies())
+        pref_card.add_widget(clear_cookies_btn)
 
         self.content.add_widget(pref_card)
 
@@ -389,6 +409,57 @@ class SettingsView(BoxLayout):
         self.manager.save_settings()
         self.mp4_toggle.active = new_val
         self.mp4_toggle.text = f"Prefer MP4-compatible merge: {'ON' if new_val else 'OFF'}"
+
+    def _import_cookies(self):
+        if is_android():
+            from core.android_bridge import launch_cookies_file_picker
+
+            def _done(path: str, error: str):
+                def _apply(_dt):
+                    if path:
+                        self.manager.settings.use_cookies_file = path
+                        self.manager.save_settings()
+                        self.cookies_lbl.text = f"Cookies file (optional): {path}"
+                        self.on_toast("Cookies imported! Now analyze the members-only video.", "success")
+                    else:
+                        self.on_toast(error or "Cookies import failed.", "error")
+
+                Clock.schedule_once(_apply, 0)
+
+            if not launch_cookies_file_picker(_done):
+                self.on_toast("Could not open Android file picker.", "error")
+            return
+        # Desktop: pick by path, validate, and copy into the app data dir.
+        def _save_path(path: str):
+            if not path:
+                return
+            try:
+                import os
+
+                from core.cookies import import_cookies_file
+
+                dest_dir = os.path.join(os.path.expanduser("~"), ".ultimate_youtube_downloader")
+                dest = import_cookies_file(path, dest_dir)
+            except Exception as exc:
+                self.on_toast(str(exc), "error")
+                return
+            self.manager.settings.use_cookies_file = dest
+            self.manager.save_settings()
+            self.cookies_lbl.text = f"Cookies file (optional): {dest}"
+            self.on_toast("Cookies imported! Now analyze the members-only video.", "success")
+
+        show_text_input_dialog(
+            title="Import Cookies File (Netscape cookies.txt)",
+            hint="/path/to/cookies.txt",
+            initial="",
+            on_confirm=_save_path,
+        )
+
+    def _clear_cookies(self):
+        self.manager.settings.use_cookies_file = ""
+        self.manager.save_settings()
+        self.cookies_lbl.text = "Cookies file (optional): Not set"
+        self.on_toast("Cookies cleared.", "info")
 
     def _edit_cookies_path(self):
         def _save_cookies(path: str):

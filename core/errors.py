@@ -124,9 +124,18 @@ def classify_error(exc: BaseException) -> DownloaderError:
             "This video is age-restricted. Provide valid browser cookies in Settings to access it.",
             raw,
         )
-    if "members-only" in low or "join this channel" in low:
+    if (
+        "members-only" in low
+        or "members only" in low
+        or "join this channel" in low
+        or "only available to members" in low
+    ):
         return VideoUnavailableError(
-            "This video is for channel members only and cannot be downloaded.",
+            "This is a members-only video. It can be downloaded only with "
+            "cookies from an account that owns the channel or has its "
+            "membership: export cookies.txt (Netscape format) from a browser "
+            "logged in to that account, then import it in Settings > "
+            "Import Cookies File and analyze again.",
             raw,
         )
     if "not available in your country" in low or "geo-restricted" in low or "blocked it in your country" in low:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import subprocess
@@ -9,6 +10,28 @@ import sys
 from typing import Optional
 
 from .constants import is_android
+
+
+_STD_STREAM_FALLBACKS: list = []
+
+
+def ensure_std_streams() -> None:
+    """Guarantee sys.stdout/sys.stderr are file-like objects with .write().
+
+    On Android (python-for-android/Kivy) the standard streams can be replaced
+    by non-file objects (even plain strings). yt-dlp captures sys.stdout /
+    sys.stderr at YoutubeDL construction and later calls .write() on them
+    when reporting warnings/errors -- e.g. the members-only error -- which
+    crashes with "'str' object has no attribute 'write'" and masks the real
+    error. Normal videos never print anything, so they appear to work.
+    Replace any broken stream with an in-memory text stream.
+    """
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None or not callable(getattr(stream, "write", None)):
+            fallback = io.StringIO()
+            _STD_STREAM_FALLBACKS.append(fallback)
+            setattr(sys, name, fallback)
 
 
 def format_bytes(num_bytes: Optional[float]) -> str:

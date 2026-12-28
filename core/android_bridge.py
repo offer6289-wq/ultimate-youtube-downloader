@@ -550,6 +550,80 @@ def launch_saf_folder_picker(on_selected: Callable[[str], None]) -> bool:
         return False
 
 
+_COOKIES_REQUEST_CODE = 42078
+
+
+def launch_cookies_file_picker(on_done: Callable[[str, str], None]) -> bool:
+    """Open Android's document picker to import a cookies.txt file.
+
+    The picked file is read through the ContentResolver and copied into
+    app-private storage (files/cookies.txt) after Netscape-format
+    validation, so yt-dlp can use it by path. on_done(path, error) is
+    called with exactly one of the two non-empty.
+    """
+    if not is_android():
+        return False
+    try:
+        from android import activity as android_activity  # type: ignore
+        from jnius import autoclass  # type: ignore
+
+        Intent = autoclass("android.content.Intent")
+        intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.setType("*/*")
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+        def _on_result(request_code, result_code, data):
+            if request_code != _COOKIES_REQUEST_CODE:
+                return
+            try:
+                android_activity.unbind(on_activity_result=_on_result)
+            except Exception:
+                pass
+            if result_code != -1 or data is None or data.getData() is None:
+                on_done("", "Cookies import cancelled.")
+                return
+            try:
+                uri = data.getData()
+                resolver = _get_activity().getContentResolver()
+                in_stream = resolver.openInputStream(uri)
+                if in_stream is None:
+                    on_done("", "Could not open the selected file.")
+                    return
+                chunks = []
+                total = 0
+                max_bytes = 5 * 1024 * 1024
+                buf = bytearray(64 * 1024)
+                try:
+                    while True:
+                        read_count = in_stream.read(buf)
+                        if read_count <= 0:
+                            break
+                        total += read_count
+                        if total > max_bytes:
+                            on_done("", "Selected file is too large to be a cookies.txt export (max 5 MB).")
+                            return
+                        chunks.append(bytes(buf[:read_count]))
+                finally:
+                    in_stream.close()
+                from .cookies import import_cookies_bytes
+
+                dest_dir = get_android_private_dir()
+                if not dest_dir:
+                    on_done("", "App-private storage is unavailable.")
+                    return
+                path = import_cookies_bytes(b"".join(chunks), dest_dir)
+                on_done(path, "")
+            except Exception as exc:
+                on_done("", str(exc))
+
+        android_activity.bind(on_activity_result=_on_result)
+        _get_activity().startActivityForResult(intent, _COOKIES_REQUEST_CODE)
+        return True
+    except Exception:
+        return False
+
+
 def scan_media_file(path: str) -> None:
     """Notify Android's MediaScanner so legacy-copied files appear in Gallery/Files apps."""
     if not is_android():

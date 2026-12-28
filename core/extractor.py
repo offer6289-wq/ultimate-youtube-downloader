@@ -17,6 +17,42 @@ from .constants import (
 from .errors import InvalidURLError, MissingDependencyError, UnsupportedFormatError, classify_error
 from .models import AudioFormat, ContainerDecision, VideoFormat, VideoInfo
 from .url_validator import validate_youtube_url
+from .utils import ensure_std_streams
+
+
+class YtdlpLogger:
+    """Logger handed to yt-dlp so it never writes to sys.stdout/sys.stderr.
+
+    yt-dlp routes to_screen/report_warning/report_error through
+    params['logger'] (debug/warning/error) when one is set. Without it,
+    yt-dlp writes to the captured sys.stderr, which on Android/Kivy may
+    not be file-like and crashes with
+    "'str' object has no attribute 'write'" on error paths such as
+    members-only videos. Messages are kept in memory for diagnostics.
+    """
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def _record(self, level: str, msg: object) -> None:
+        try:
+            self.messages.append(f"[{level}] {msg}")
+            if len(self.messages) > 200:
+                del self.messages[:-200]
+        except Exception:
+            pass
+
+    def debug(self, msg: object) -> None:
+        self._record("debug", msg)
+
+    def info(self, msg: object) -> None:
+        self._record("info", msg)
+
+    def warning(self, msg: object) -> None:
+        self._record("warning", msg)
+
+    def error(self, msg: object) -> None:
+        self._record("error", msg)
 
 
 def build_js_runtime_opts() -> dict[str, Any]:
@@ -57,7 +93,9 @@ def build_js_runtime_opts() -> dict[str, Any]:
 
 def build_common_ydl_opts(cookies_file: str = "", ffmpeg_path: str = "") -> dict[str, Any]:
     """Return baseline yt-dlp options suitable for both desktop and mobile."""
+    ensure_std_streams()
     opts: dict[str, Any] = {
+        "logger": YtdlpLogger(),
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,

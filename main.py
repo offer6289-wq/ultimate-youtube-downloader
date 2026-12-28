@@ -28,6 +28,15 @@ def _configure_certifi() -> None:
 
 
 def main() -> None:
+    # Android/Kivy may leave sys.stdout/sys.stderr non-file-like; yt-dlp
+    # writes errors to them and crashes ("'str' object has no attribute
+    # 'write'") on e.g. members-only videos. Fix streams before anything.
+    try:
+        from core.utils import ensure_std_streams
+
+        ensure_std_streams()
+    except Exception:
+        pass
     _configure_certifi()
     from ui.app import UltimateDownloaderApp
 
