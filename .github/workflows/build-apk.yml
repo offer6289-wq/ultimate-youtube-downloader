@@ -114,12 +114,14 @@ jobs:
           cp android/file_paths.xml android_res/xml/file_paths.xml
 
           echo "Downloading youtubedl-android FFmpeg 0.18.1 AAR (arm64-v8a)..."
+          HAVE_FFMPEG=false
           FF_URL="https://repo1.maven.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar"
           if curl -fL --retry 3 --retry-delay 5 -o /tmp/ffmpeg.aar "$FF_URL"; then
             unzip -q -o /tmp/ffmpeg.aar "jni/arm64-v8a/*" -d /tmp/ffmpeg_extract
             if [ -d /tmp/ffmpeg_extract/jni/arm64-v8a ]; then
               cp -f /tmp/ffmpeg_extract/jni/arm64-v8a/*.so libs/arm64-v8a/
               sed -i 's|^# android.add_libs_arm64_v8a = libs/arm64-v8a/\*.so|android.add_libs_arm64_v8a = libs/arm64-v8a/*.so|' buildozer.spec
+              HAVE_FFMPEG=true
               echo "BUNDLED_FFMPEG=true" >> "$GITHUB_ENV"
             else
               echo "::warning::jni/arm64-v8a not found in FFmpeg AAR."
@@ -145,7 +147,11 @@ jobs:
               echo "BUNDLED_QJS=false" >> "$GITHUB_ENV"
             fi
 
-            if [ "${BUNDLED_FFMPEG:-false}" = "true" ] && [ -f /tmp/qjs_extract/jni/arm64-v8a/libpython.zip.so ]; then
+            if [ "$HAVE_FFMPEG" = "true" ]; then
+              if [ ! -f /tmp/qjs_extract/jni/arm64-v8a/libpython.zip.so ]; then
+                echo "::error::libpython.zip.so missing from library AAR; cannot merge libexpat.so.1!"
+                exit 1
+              fi
               echo "Merging missing transitive FFmpeg runtime deps (libexpat.so.1, libcrypto.so.3, libandroid-support.so, libandroid-posix-semaphore.so)..."
               python3 android/merge_ffmpeg_deps.py \
                 libs/arm64-v8a/libffmpeg.zip.so \
@@ -155,7 +161,10 @@ jobs:
             fi
             rm -rf /tmp/ydl_lib.aar /tmp/qjs_extract
           else
-            echo "::warning::Could not download library AAR; yt-dlp will use player_client fallback."
+            if [ "$HAVE_FFMPEG" = "true" ]; then
+              echo "::error::Could not download library AAR needed to merge libexpat.so.1 into libffmpeg.zip.so!"
+              exit 1
+            fi
             echo "BUNDLED_QJS=false" >> "$GITHUB_ENV"
           fi
 
@@ -196,6 +205,16 @@ jobs:
           echo "APK_FILE=$APK_FILE" >> "$GITHUB_ENV"
           echo "Checking APK contents for native binaries..."
           unzip -l "$APK_FILE" | grep -E "libffmpeg\.so|libffmpeg\.zip\.so|libffprobe\.so|libc\+\+_shared\.so|libqjs\.so" || true
+          if [ "${BUNDLED_FFMPEG:-false}" = "true" ]; then
+            echo "Verifying merged deps inside APK's libffmpeg.zip.so..."
+            rm -rf /tmp/apk_vcheck && mkdir -p /tmp/apk_vcheck
+            unzip -q -j "$APK_FILE" "lib/arm64-v8a/libffmpeg.zip.so" -d /tmp/apk_vcheck
+            for req in libexpat.so.1 libcrypto.so.3 libandroid-support.so libandroid-posix-semaphore.so; do
+              unzip -l /tmp/apk_vcheck/libffmpeg.zip.so | grep -q "usr/lib/${req}" || { echo "::error::MISSING ${req} inside APK libffmpeg.zip.so!"; exit 1; }
+              echo "  OK: usr/lib/${req}"
+            done
+            rm -rf /tmp/apk_vcheck
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
