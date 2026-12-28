@@ -233,7 +233,7 @@ jobs:
           elif [ -n "${{ github.event.inputs.tag }}" ]; then
             TAG="${{ github.event.inputs.tag }}"
           else
-            TAG="v1.0.2"
+            TAG="v1.0.3"
           fi
 
           APK_FILE=$(ls bin/*.apk | head -n 1)
@@ -259,18 +259,15 @@ jobs:
           Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
 
           ### What's Fixed in ${TAG}
-          - **Fixed missing FFmpeg runtime libraries:** Audited the full transitive \`DT_NEEDED\` closure of \`libffmpeg.so\` and \`libffprobe.so\` (78 shared libraries) and bundled the 4 missing libraries from \`youtubedl-android:library:0.18.1\` directly into \`libffmpeg.zip.so\`:
-            - \`libexpat.so.1\` -> \`libexpat.so.1.11.1\` (needed by \`libfontconfig.so\`)
-            - \`libcrypto.so.3\` (needed by \`libsrt.so\`, \`libssh.so\`)
-            - \`libandroid-support.so\` (needed by \`libglib-2.0.so.0\`, \`libidn2.so\`, \`libunistring.so\`)
-            - \`libandroid-posix-semaphore.so\` (needed by \`libx265.so\`)
-          - **CI Verification:** Build now fails automatically if any transitive ELF dependency is missing.
-          - **Android JS Runtime:** ${QJS_NOTE}
-          - **Smooth UI:** In-place progress/badge updates, throttled notifications, and shared IO pool with \`pyjnius\` thread detachment.
+          - **Fixed blocked touches on Paste URL, Clear, and Analyze buttons:** \`StatusBanner\`'s hidden \`AutoLabel\` child kept its default 100px height while \`StatusBanner\` was collapsed above the button row, swallowing all clicks on both mobile and desktop. \`StatusBanner\` now collapses its label height/padding to \`0\` when hidden and returns \`False\` on \`on_touch_down/move/up\`.
+          - **Toast touch pass-through:** \`ToastBar\` no longer intercepts touches over bottom navigation or action buttons.
+          - **Clean mode panel & results stacking:** \`AnalyzeView\` now mounts only the active video/audio panel via \`mode_slot\` (preventing hidden disabled panels from overlapping visible buttons) and keeps \`results_box\` collapsed until analysis completes.
+          - **FFmpeg & JS Runtime (carried over from v1.0.2):** Bundled **FFmpeg (arm64-v8a)** with full 78/78 ELF transitive closure verified (\`libexpat.so.1\`, \`libcrypto.so.3\`, \`libandroid-support.so\`, \`libandroid-posix-semaphore.so\`, \`libc++_shared.so\`) and **QuickJS (\`libqjs.so\`)**.
 
           ### Build Details
           - Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)
           - ${FFMPEG_NOTE}
+          - ${QJS_NOTE}
           - SHA-256: \`${SHA256}\`
 
           ### Installation

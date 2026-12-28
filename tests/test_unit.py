@@ -291,3 +291,34 @@ class TestAndroidFFmpegAndQuickJS:
         fut = submit_io(lambda: threading.get_ident())
         assert fut.result(timeout=5) != main_tid
 
+
+class TestTouchOverlays:
+    def test_status_banner_and_toast_pass_through_touches(self):
+        from types import SimpleNamespace
+        from ui.widgets import StatusBanner, ToastBar
+
+        touch = SimpleNamespace(x=10.0, y=10.0, pos=(10.0, 10.0), button="left", is_touch=True, grab_list=[], push=lambda: None, pop=lambda: None)
+
+        banner = StatusBanner(size=(300, 100), pos=(0, 0))
+        assert banner.height == 0
+        assert banner._label.height == 0
+        assert banner.on_touch_down(touch) is False
+        assert banner.on_touch_move(touch) is False
+        assert banner.on_touch_up(touch) is False
+
+        banner.show("Test error message", level="error")
+        assert banner.height > 0
+        assert banner._label.opacity == 1.0
+
+        banner.hide()
+        assert banner.height == 0
+        assert banner._label.height == 0
+        assert banner.opacity == 0.0
+        assert banner.on_touch_down(touch) is False
+
+        toast = ToastBar(size=(300, 44), pos=(0, 0))
+        toast.show_message("Hello toast", level="info", duration=5.0)
+        assert toast.opacity == 1.0
+        assert toast.on_touch_down(touch) is False
+        assert toast.on_touch_move(touch) is False
+        assert toast.on_touch_up(touch) is False

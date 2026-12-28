@@ -155,9 +155,8 @@ class AnalyzeView(BoxLayout):
         )
         self.content.add_widget(self.empty_card)
 
-        # ---- Results Container (hidden until analyzed) ----
-        self.results_box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14))
-        self.results_box.bind(minimum_height=self.results_box.setter("height"))
+        # ---- Results Container (collapsed until analyzed) ----
+        self.results_box = BoxLayout(orientation="vertical", size_hint_y=None, height=0, spacing=dp(14))
         self.results_box.opacity = 0.0
         self.results_box.disabled = True
         self.content.add_widget(self.results_box)
@@ -245,6 +244,7 @@ class AnalyzeView(BoxLayout):
         if not info:
             return
         self.results_box.clear_widgets()
+        self.results_box.bind(minimum_height=self.results_box.setter("height"))
         self.results_box.opacity = 1.0
         self.results_box.disabled = False
         self._video_rows.clear()
@@ -361,17 +361,19 @@ class AnalyzeView(BoxLayout):
         switch_row.add_widget(self.tab_audio_btn)
         self.results_box.add_widget(switch_row)
 
-        # ---- 3. Video Panel (Resolutions + Audio Language + Merge Preview + Actions) ----
+        # ---- 3. Active Mode Panel Slot (only mounts the active panel so hidden panels never block touches) ----
+        self.mode_slot = BoxLayout(orientation="vertical", size_hint_y=None)
+        self.mode_slot.bind(minimum_height=self.mode_slot.setter("height"))
+        self.results_box.add_widget(self.mode_slot)
+
         self.video_panel = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14))
         self.video_panel.bind(minimum_height=self.video_panel.setter("height"))
         self._build_video_panel(info)
-        self.results_box.add_widget(self.video_panel)
 
         # ---- 4. Audio-Only Panel ----
         self.audio_panel = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14))
         self.audio_panel.bind(minimum_height=self.audio_panel.setter("height"))
         self._build_audio_panel(info)
-        self.results_box.add_widget(self.audio_panel)
 
         # ---- 5. Dynamic Audio Stream Selector Card (shared & always visible) ----
         audio_card = Card(size_hint_y=None)
@@ -738,26 +740,12 @@ class AnalyzeView(BoxLayout):
 
     def _sync_mode_visibility(self):
         show_video = self.active_mode_tab == "video"
-        self.video_panel.opacity = 1.0 if show_video else 0.0
-        self.video_panel.disabled = not show_video
-        self.video_panel.size_hint_y = None
-        if show_video:
-            self.video_panel.bind(minimum_height=self.video_panel.setter("height"))
-            self.video_panel.height = self.video_panel.minimum_height
-        else:
-            self.video_panel.unbind(minimum_height=self.video_panel.setter("height"))
-            self.video_panel.height = 0
-
-        show_audio = not show_video
-        self.audio_panel.opacity = 1.0 if show_audio else 0.0
-        self.audio_panel.disabled = not show_audio
-        self.audio_panel.size_hint_y = None
-        if show_audio:
-            self.audio_panel.bind(minimum_height=self.audio_panel.setter("height"))
-            self.audio_panel.height = self.audio_panel.minimum_height
-        else:
-            self.audio_panel.unbind(minimum_height=self.audio_panel.setter("height"))
-            self.audio_panel.height = 0
+        target_panel = self.video_panel if show_video else self.audio_panel
+        if len(self.mode_slot.children) != 1 or self.mode_slot.children[0] is not target_panel:
+            self.mode_slot.clear_widgets()
+            target_panel.opacity = 1.0
+            target_panel.disabled = False
+            self.mode_slot.add_widget(target_panel)
 
     def _select_video(self, vf: VideoFormat):
         self.selected_video = vf

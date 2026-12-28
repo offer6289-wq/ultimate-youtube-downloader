@@ -19,7 +19,7 @@ source.include_exts = py,png,jpg,kv,atlas,xml,json
 source.exclude_dirs = tests,__pycache__,.pytest_cache,.git,.github,.venv,android,bin
 
 # Application versioning
-version = 1.0.2
+version = 1.0.3
 
 # Application requirements
 # yt-dlp is pure Python. FFmpeg is bundled as libffmpeg.so via jniLibs in CI

@@ -35,6 +35,9 @@ class AutoLabel(Label):
             self.text_size = (self.width, None)
 
     def _update_height(self, *_args):
+        if not self.text and self.opacity == 0:
+            self.height = 0
+            return
         self.height = max(dp(18), self.texture_size[1] + dp(4))
 
 
@@ -291,13 +294,18 @@ class StatusBanner(BoxLayout):
         kwargs.setdefault("padding", [dp(12), dp(9), dp(12), dp(9)])
         kwargs.setdefault("spacing", dp(8))
         super().__init__(**kwargs)
+        self._visible = False
         self._c_bg, _r, self._c_border, _b = apply_card_bg(
             self, bg_color=Palette.DANGER_BG, border_color=Palette.DANGER, radius=Metrics.RADIUS_MD
         )
-        self._label = AutoLabel(text="", color=Palette.TEXT, font_size=sp(12.5))
-        self._label.bind(height=lambda _w, h: setattr(self, "height", h + dp(18)))
+        self._label = AutoLabel(text="", color=Palette.TEXT, font_size=sp(12.5), height=0)
+        self._label.bind(height=self._sync_banner_height)
         self.add_widget(self._label)
         self.hide()
+
+    def _sync_banner_height(self, _w, h):
+        if self._visible:
+            self.height = max(dp(38), h + dp(18))
 
     def show(self, message: str, level: str = "error"):
         if level == "success":
@@ -309,21 +317,45 @@ class StatusBanner(BoxLayout):
         else:
             bg, brd, fg = Palette.DANGER_BG, Palette.DANGER, Palette.TEXT
 
+        self._visible = True
+        self.padding = [dp(12), dp(9), dp(12), dp(9)]
         self._c_bg.rgba = bg
         self._c_border.rgba = brd
         self._label.color = fg
+        self._label.opacity = 1.0
+        self._label.disabled = False
         self._label.text = message
+        self._label.texture_update()
         self.opacity = 1.0
         self.disabled = False
         self.size_hint_y = None
-        self.height = max(dp(38), self._label.height + dp(18))
+        self.height = max(dp(38), self._label.texture_size[1] + dp(22))
 
     def hide(self):
+        self._visible = False
         self.opacity = 0.0
         self.disabled = True
+        self.padding = [0, 0, 0, 0]
         self._label.text = ""
+        self._label.opacity = 0.0
+        self._label.height = 0
         self.size_hint_y = None
         self.height = 0
+
+    def on_touch_down(self, touch):
+        if not self._visible or self.opacity == 0 or self.height <= 0:
+            return False
+        return super().on_touch_down(touch)
+
+    def on_touch_move(self, touch):
+        if not self._visible or self.opacity == 0 or self.height <= 0:
+            return False
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if not self._visible or self.opacity == 0 or self.height <= 0:
+            return False
+        return super().on_touch_up(touch)
 
 
 class SelectableRow(ButtonBehavior, BoxLayout):
@@ -360,7 +392,7 @@ class SelectableRow(ButtonBehavior, BoxLayout):
 
 
 class ToastBar(BoxLayout):
-    """Transient bottom toast notification."""
+    """Transient bottom toast notification (never intercepts touch events)."""
 
     def __init__(self, **kwargs):
         kwargs.setdefault("orientation", "horizontal")
@@ -384,6 +416,15 @@ class ToastBar(BoxLayout):
         self.add_widget(self._label)
         self.opacity = 0.0
         self._ev = None
+
+    def on_touch_down(self, touch):
+        return False
+
+    def on_touch_move(self, touch):
+        return False
+
+    def on_touch_up(self, touch):
+        return False
 
     def show_message(self, message: str, level: str = "info", duration: float = 3.0):
         if level == "success":
