@@ -71,6 +71,42 @@ jobs:
               print("Patched Buildozer to skip prerelease build-tools:", p)
           PY
 
+      - name: Patch python-for-android pure-Python wheel resolver
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/p4a_patched
+          git clone --depth=1 --branch=master https://github.com/kivy/python-for-android.git /tmp/p4a_patched
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("/tmp/p4a_patched/pythonforandroid/build.py")
+          src = p.read_text()
+          old = '        if pure_python:\n            processed_modules.append(module["download_info"]["url"])'
+          new = (
+              '        if pure_python:\n'
+              '            url = module["download_info"]["url"]\n'
+              '            if "android_" in filename and filename.endswith(".whl"):\n'
+              '                info(f"Skipping Android-tagged wheel URL for host pip: {filename}")\n'
+              '                if mname.lower().replace("_", "-") == "charset-normalizer":\n'
+              '                    processed_modules = [m for m in processed_modules if m.lower().replace("_", "-") != "charset-normalizer"]\n'
+              '                    processed_modules.append("charset-normalizer==3.3.2")\n'
+              '            else:\n'
+              '                processed_modules.append(url)'
+          )
+          assert old in src, "Expected line not found in p4a build.py"
+          src = src.replace(old, new, 1)
+          # Also rewrite bare charset-normalizer to pure-Python 3.3.2 so host pip never picks 3.5.3 sdist/native wheel
+          old2 = '    modules = process_python_modules(ctx, modules, arch)'
+          new2 = (
+              '    modules = process_python_modules(ctx, modules, arch)\n'
+              '    modules = ["charset-normalizer==3.3.2" if m.lower().replace("_", "-") == "charset-normalizer" else m for m in modules]'
+          )
+          assert old2 in src, "Expected run_pymodules_install line not found"
+          src = src.replace(old2, new2, 1)
+          p.write_text(src)
+          print("Patched p4a build.py successfully:", p)
+          PY
+          sed -i '/^\[buildozer\]/i p4a.source_dir = /tmp/p4a_patched\n' buildozer.spec
+
       - name: Prepare Android resources and fetch arm64-v8a FFmpeg
         run: |
           set -euo pipefail
