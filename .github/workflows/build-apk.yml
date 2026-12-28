@@ -147,27 +147,27 @@ jobs:
             FFMPEG_NOTE="Built without bundled FFmpeg (download was unavailable during CI). Basic downloads work; install Termux FFmpeg or rebuild with \`libffmpeg.so\` for merging/conversion."
           fi
 
-          cat > /tmp/release_notes.md <<EOF
-## Ultimate YouTube Downloader ${TAG} (Android APK)
+          cat <<EOF > /tmp/release_notes.md
+          ## Ultimate YouTube Downloader ${TAG} (Android APK)
 
-Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
+          Modern dark-mode YouTube Video & Audio Downloader built with **Python**, **Kivy**, **yt-dlp**, and **FFmpeg**.
 
-### Features
-- All available video resolutions (144p -> 4K/8K+) including video-only streams
-- Dynamic multi-language audio detection & filtering
-- Lossless FFmpeg stream merging (MP4 / WebM / MKV)
-- Audio-only extraction: MP3, M4A, AAC, WAV, OPUS
-- Direct \`/storage/emulated/0/Download/\` integration via Android MediaStore + SAF fallback
-- Background queue with real-time progress, speed, ETA, Pause/Resume, Cancel, Retry & History
+          ### Features
+          - All available video resolutions (144p -> 4K/8K+) including video-only streams
+          - Dynamic multi-language audio detection & filtering
+          - Lossless FFmpeg stream merging (MP4 / WebM / MKV)
+          - Audio-only extraction: MP3, M4A, AAC, WAV, OPUS
+          - Direct \`/storage/emulated/0/Download/\` integration via Android MediaStore + SAF fallback
+          - Background queue with real-time progress, speed, ETA, Pause/Resume, Cancel, Retry & History
 
-### Build Details
-- Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)
-- ${FFMPEG_NOTE}
-- SHA-256: \`${SHA256}\`
+          ### Build Details
+          - Architecture: \`arm64-v8a\` (Android 7.0+ / API 24–34)
+          - ${FFMPEG_NOTE}
+          - SHA-256: \`${SHA256}\`
 
-### Installation
-Download \`${APK_NAME}\` below, open it on your Android device, and allow *Install unknown apps* if prompted.
-EOF
+          ### Installation
+          Download \`${APK_NAME}\` below, open it on your Android device, and allow *Install unknown apps* if prompted.
+          EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "bin/${APK_NAME}" --clobber
