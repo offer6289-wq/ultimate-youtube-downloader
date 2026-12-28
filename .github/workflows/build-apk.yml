@@ -59,6 +59,17 @@ jobs:
         run: |
           pip install --upgrade pip wheel
           pip install "buildozer>=1.5.0" "cython>=0.29.36,<3.1"
+          python3 - <<'PY'
+          import buildozer.targets.android as ba
+          from pathlib import Path
+          p = Path(ba.__file__)
+          src = p.read_text()
+          old = "build_tools_versions.append(parse(version))"
+          new = "v = parse(version)\n            if not v.is_prerelease:\n                build_tools_versions.append(v)"
+          if old in src:
+              p.write_text(src.replace(old, new, 1))
+              print("Patched Buildozer to skip prerelease build-tools:", p)
+          PY
 
       - name: Prepare Android resources and fetch arm64-v8a FFmpeg
         run: |
