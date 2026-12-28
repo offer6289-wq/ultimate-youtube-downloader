@@ -25,7 +25,7 @@ version = 1.0.0
 # yt-dlp is pure Python. FFmpeg is bundled as libffmpeg.so via jniLibs in CI
 # (see .github/workflows/build-apk.yml & android/ANDROID_SETUP.md) so it runs
 # cleanly from nativeLibraryDir on Android 10+ (W^X SELinux compliant).
-requirements = python3,kivy==2.3.2,pyjnius,android,yt-dlp,pillow,requests,urllib3,certifi,idna,charset-normalizer,mutagen
+requirements = python3,kivy==2.3.2,pyjnius,android,yt-dlp,pillow,requests,urllib3,certifi,idna,charset-normalizer==3.3.2,mutagen
 
 # App icons / presplash
 icon.filename = %(source.dir)s/assets/icon.png
