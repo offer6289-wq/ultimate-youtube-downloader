@@ -40,12 +40,10 @@ fullscreen = 0
 # Keep screen softly managed by Android
 android.wakelock = False
 
-[android]
-
-# Permissions
+# Android permissions (NOTE: Buildozer reads ALL android.* options under [app])
 # Android 10+ (API 29+) writes to /storage/emulated/0/Download/ via MediaStore.Downloads
 # without needing WRITE_EXTERNAL_STORAGE. Legacy API <= 28 uses maxSdkVersion=28.
-android.permissions = INTERNET,ACCESS_NETWORK_STATE,READ_MEDIA_VIDEO,READ_MEDIA_AUDIO,POST_NOTIFICATIONS,(name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=28),(name=android.permission.READ_EXTERNAL_STORAGE;maxSdkVersion=32)
+android.permissions = android.permission.INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.READ_MEDIA_VIDEO,android.permission.READ_MEDIA_AUDIO,android.permission.POST_NOTIFICATIONS,(name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=28),(name=android.permission.READ_EXTERNAL_STORAGE;maxSdkVersion=32)
 
 # Target modern Android SDK while keeping Android 7.0+ compatibility
 android.api = 34
@@ -62,8 +60,9 @@ android.accept_sdk_license = True
 # Package native FFmpeg binaries staged by CI or android/setup_ffmpeg_android.sh
 # android.add_libs_arm64_v8a = libs/arm64-v8a/*.so
 
-# Required so Android extracts libffmpeg.so to nativeLibraryDir with execute permission (+x):
-android.extra_manifest_application_arguments = android:extractNativeLibs="true" android:requestLegacyExternalStorage="true"
+# File containing extra attributes for <application> in AndroidManifest.xml
+# (extractNativeLibs="true" is required so libffmpeg.so is executable from nativeLibraryDir on Android 10+)
+android.extra_manifest_application_arguments = android/extra_manifest_app_args.xml
 
 # AndroidX support (needed for FileProvider if opening file:// paths on legacy Android)
 android.enable_androidx = True
